@@ -23,7 +23,7 @@ COMMAND_ARGS=()
 
 show_help() {
     cat << 'EOF'
-Codex Multi-User Launcher Script
+Codex Multi-User Launcher Script (macOS Specific)
 
 Usage:
   ./codex.sh [options] [command] [args]
@@ -34,38 +34,36 @@ Global Options:
   --set-codex-home <dir>   Permanently set default CODEX_HOME directory
   --set-codex_home <dir>   Alias for --set-codex-home
   -u, --current-user <id>  Target user identifier (e.g. 1, 2, user-1)
+  --user <id>              Alias for --current-user
+  -w, --workspace <path>   Workspace directory to open with Codex (used with start or switch-and-start)
   -p, --previous-user <id> Previous user identifier to backup current session to (used with launch)
   -h, --help               Show this help message
 
 Commands:
   save-creds               Save the active auth.json as the current user's backup credentials.
   launch                   Backup (optional) and restore credentials, then start Codex.
-  start                    Directly start Codex with the active auth.json session.
+  start                    Directly start Codex with options (e.g. specify user and workspace).
   switch <user>            Switch session to the target user (if not already active) but do not start Codex.
   switch-and-start <user>  Switch session to the target user (if not already active) and start Codex.
 
 Examples:
-  1. Save current session credentials for user 1:
+  1. Switch to user 1 without starting Codex:
+     ./codex.sh switch 1
+
+  2. Switch to user 2 without starting Codex:
+     ./codex.sh switch 2
+
+  3. Start Codex under user 1 inside a specific workspace:
+     ./codex.sh start -u 1 -w dummy_workspace
+     ./codex.sh start --user 1 --workspace dummy
+
+  4. Save current session credentials for user 1:
      ./codex.sh --current-user 1 save-creds
 
-  2. Launch Codex with user 1's credentials:
-     ./codex.sh --current-user 1 launch
+  5. Switch to user 1 and start Codex inside a workspace:
+     ./codex.sh switch-and-start user-1 -w dummy_workspace
 
-  3. Backup active credentials to user 2, load user 1 credentials, and launch:
-     ./codex.sh --current-user 1 --previous-user 2 launch
-
-  4. Launch using the existing active credentials:
-     ./codex.sh start
-
-  5. Switch to user 1 without starting Codex:
-     ./codex.sh switch user-1
-
-  6. Switch to user 1 and start Codex:
-     ./codex.sh switch-and-start user-1
-     ./codex.sh switch-and-start -u 1
-     ./codex.sh switch-and-start 2
-
-  7. Permanently set the default CODEX_HOME directory:
+  6. Permanently set the default CODEX_HOME directory:
      ./codex.sh --set-codex-home /path/to/custom_codex_home
 
 Notes:
@@ -184,8 +182,12 @@ while [[ $# -gt 0 ]]; do
             echo "Permanently set CODEX_HOME to: $abs_dir"
             exit 0
             ;;
-        --current-user|-u)
+        --current-user|--user|-u)
             CURRENT_USER="$2"
+            shift 2
+            ;;
+        --workspace|-w)
+            WORKSPACE_INPUT="$2"
             shift 2
             ;;
         --previous-user|-p)
@@ -216,15 +218,74 @@ mkdir -p "$CODEX_HOME"
 CONFIG_PATH="${CODEX_HOME}/launcher_config.json"
 AUTH_JSON="${CODEX_HOME}/auth.json"
 
+switch_session() {
+    local target_user_raw="$1"
+    if [ -z "$target_user_raw" ]; then
+        echo "Error: Target user is required."
+        exit 1
+    fi
+    local target_user_name
+    target_user_name=$(normalize_user "$target_user_raw")
+
+    if [ ! -f "$AUTH_JSON" ]; then
+        if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+            echo "No active session found. Loading credentials for ${target_user_name}..."
+            cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
+        else
+            echo "Warning: Credentials for ${target_user_name} not found. Starting with clean state."
+        fi
+    else
+        local current_acc_id
+        current_acc_id=$(python_helper get_account_id "$AUTH_JSON")
+        local target_acc_id=""
+        if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+            target_acc_id=$(python_helper get_account_id "${CODEX_HOME}/auth.json-${target_user_name}.json")
+        fi
+
+        if [ -n "$current_acc_id" ] && [ "$current_acc_id" = "$target_acc_id" ]; then
+            echo "No switch needed. Active session already matches ${target_user_name} (Account ID: ${current_acc_id})."
+        else
+            echo "Switching session to ${target_user_name}..."
+            if [ -n "$current_acc_id" ]; then
+                local mapped_user
+                mapped_user=$(python_helper get_mapped_user "$CONFIG_PATH" "$current_acc_id")
+                if [ -n "$mapped_user" ]; then
+                    echo "Saving active session for ${mapped_user} (Account ID: ${current_acc_id})...."
+                    cp "$AUTH_JSON" "${CODEX_HOME}/auth.json-${mapped_user}.json"
+                else
+                    echo "Warning: Active session (Account ID: ${current_acc_id}) is not mapped to any user. Skipping auto-backup to avoid overwriting other profiles."
+                fi
+            fi
+
+            if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+                cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
+                echo "Loaded credentials for ${target_user_name}."
+            else
+                echo "Error: Credentials for ${target_user_name} not found at ${CODEX_HOME}/auth.json-${target_user_name}.json."
+                exit 1
+            fi
+        fi
+    fi
+}
+
 launch_codex() {
+    local workspace="$1"
     echo "Launching Codex from ${CODEX_PATH}..."
     if [ -x "$CODEX_PATH" ] || [ "$TEST_MODE" = "true" ]; then
         export CODEX_HOME
         if [ "$TEST_MODE" = "true" ]; then
-            echo "[TEST] Executed: $CODEX_PATH with CODEX_HOME=$CODEX_HOME"
+            if [ -n "$workspace" ]; then
+                echo "[TEST] Executed: $CODEX_PATH \"$workspace\" with CODEX_HOME=$CODEX_HOME"
+            else
+                echo "[TEST] Executed: $CODEX_PATH with CODEX_HOME=$CODEX_HOME"
+            fi
             exit 0
         fi
-        exec "$CODEX_PATH"
+        if [ -n "$workspace" ]; then
+            exec "$CODEX_PATH" "$workspace"
+        else
+            exec "$CODEX_PATH"
+        fi
     else
         echo "Error: Codex executable not found at ${CODEX_PATH}."
         exit 1
@@ -281,7 +342,19 @@ case "$COMMAND" in
         ;;
 
     start)
-        launch_codex
+        # If user is provided with start command, perform switch first
+        if [ -n "$CURRENT_USER" ]; then
+            switch_session "$CURRENT_USER"
+        fi
+        
+        # Determine workspace path if any
+        ws_path=""
+        if [ -n "$WORKSPACE_INPUT" ]; then
+            ws_path=$(python3 -c "import os; print(os.path.abspath(os.path.expanduser('$WORKSPACE_INPUT')))")
+            echo "Using workspace: $ws_path"
+            mkdir -p "$ws_path"
+        fi
+        launch_codex "$ws_path"
         ;;
 
     switch|switch-and-start)
@@ -304,48 +377,17 @@ case "$COMMAND" in
             exit 1
         fi
 
-        target_user_name=$(normalize_user "$target_raw")
-
-        if [ ! -f "$AUTH_JSON" ]; then
-            if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
-                echo "No active session found. Loading credentials for ${target_user_name}..."
-                cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
-            else
-                echo "Warning: Credentials for ${target_user_name} not found. Starting with clean state."
-            fi
-        else
-            current_acc_id=$(python_helper get_account_id "$AUTH_JSON")
-            target_acc_id=""
-            if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
-                target_acc_id=$(python_helper get_account_id "${CODEX_HOME}/auth.json-${target_user_name}.json")
-            fi
-
-            if [ -n "$current_acc_id" ] && [ "$current_acc_id" = "$target_acc_id" ]; then
-                echo "No switch needed. Active session already matches ${target_user_name} (Account ID: ${current_acc_id})."
-            else
-                echo "Switching session to ${target_user_name}..."
-                if [ -n "$current_acc_id" ]; then
-                    mapped_user=$(python_helper get_mapped_user "$CONFIG_PATH" "$current_acc_id")
-                    if [ -n "$mapped_user" ]; then
-                        echo "Saving active session for ${mapped_user} (Account ID: ${current_acc_id})...."
-                        cp "$AUTH_JSON" "${CODEX_HOME}/auth.json-${mapped_user}.json"
-                    else
-                        echo "Warning: Active session (Account ID: ${current_acc_id}) is not mapped to any user. Skipping auto-backup to avoid overwriting other profiles."
-                    fi
-                fi
-
-                if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
-                    cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
-                    echo "Loaded credentials for ${target_user_name}."
-                else
-                    echo "Error: Credentials for ${target_user_name} not found at ${CODEX_HOME}/auth.json-${target_user_name}.json."
-                    exit 1
-                fi
-            fi
-        fi
+        switch_session "$target_raw"
         
         if [ "$COMMAND" = "switch-and-start" ]; then
-            launch_codex
+            # Determine workspace path if any
+            ws_path=""
+            if [ -n "$WORKSPACE_INPUT" ]; then
+                ws_path=$(python3 -c "import os; print(os.path.abspath(os.path.expanduser('$WORKSPACE_INPUT')))")
+                echo "Using workspace: $ws_path"
+                mkdir -p "$ws_path"
+            fi
+            launch_codex "$ws_path"
         else
             echo "Session switched successfully. Run './codex.sh start' to launch Codex."
         fi
