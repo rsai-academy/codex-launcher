@@ -62,7 +62,7 @@ Commands:
   start                    Directly start Codex with options (e.g. specify user and workspace).
   switch <user>            Switch session to the target user (but do not start Codex).
   switch-and-start <user>  Switch session to the target user and start Codex.
-  transfer-and-launch <id> Copy credentials from SRC_CODEX_HOME to CODEX_HOME and run CODEX_EXECUTABLE_PATH.
+  transfer-and-launch <id> [repo_dir] Copy credentials from SRC_CODEX_HOME to CODEX_HOME and run CODEX_EXECUTABLE_PATH.
 ```
 
 ---

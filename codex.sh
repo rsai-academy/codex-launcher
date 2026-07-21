@@ -284,6 +284,12 @@ launch_codex() {
     echo "Launching Codex from ${CODEX_EXECUTABLE_PATH}..."
     if [ -x "$CODEX_EXECUTABLE_PATH" ] || command -v "$CODEX_EXECUTABLE_PATH" >/dev/null 2>&1 || [ "$TEST_MODE" = "true" ]; then
         export CODEX_HOME
+        
+        if [ -n "$workspace" ]; then
+            echo "Switching to workspace directory: $workspace"
+            cd "$workspace" || { echo "Error: Failed to change directory to $workspace"; exit 1; }
+        fi
+        
         if [ "$TEST_MODE" = "true" ]; then
             if [ -n "$workspace" ]; then
                 echo "[TEST] Executed: $CODEX_EXECUTABLE_PATH \"$workspace\" with CODEX_HOME=$CODEX_HOME"
@@ -373,8 +379,14 @@ case "$COMMAND" in
         if [ -n "${COMMAND_ARGS[0]}" ]; then
             if [[ "${COMMAND_ARGS[0]}" == "-u" || "${COMMAND_ARGS[0]}" == "--user" ]]; then
                 target_raw="${COMMAND_ARGS[1]}"
+                if [ -n "${COMMAND_ARGS[2]}" ]; then
+                    WORKSPACE_INPUT="${COMMAND_ARGS[2]}"
+                fi
             else
                 target_raw="${COMMAND_ARGS[0]}"
+                if [ -n "${COMMAND_ARGS[1]}" ]; then
+                    WORKSPACE_INPUT="${COMMAND_ARGS[1]}"
+                fi
             fi
         fi
         if [ -z "$target_raw" ]; then
