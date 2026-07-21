@@ -62,10 +62,13 @@ Commands:
   start                    Directly start Codex with options (e.g. specify user and workspace).
   switch <user>            Switch session to the target user (but do not start Codex).
   switch-and-start <user>  Switch session to the target user and start Codex.
+  transfer-and-launch <id> Copy credentials from SRC_CODEX_HOME to CODEX_HOME and run CODEX_EXECUTABLE_PATH.
 ```
 
 ---
 
 ## Notes
 - User profiles are automatically normalized (e.g., `1`, `-u 1`, `user-1` all resolve to profile files matching `auth.json-user1.json`).
-- Profile mapping configuration is stored under `CODEX_HOME/launcher_config.json`, while permanent workspace environment variables reside in the local `.env`.
+- Profile mapping configuration is stored under `SRC_CODEX_HOME/launcher_config.json`.
+- Environment configurations (`CODEX_HOME`, `SRC_CODEX_HOME`, and `CODEX_EXECUTABLE_PATH`) reside in the local `.env` file. You can adjust the executable path if your codex binary is in your PATH (e.g. `codex`).
+- **Separation of Concerns**: Session management commands (`switch`, `save-creds`) operate exclusively inside `SRC_CODEX_HOME`. The `transfer-and-launch` command bridges the gap by copying credentials from `SRC_CODEX_HOME` into `CODEX_HOME` and then executing Codex.

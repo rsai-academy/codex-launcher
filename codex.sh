@@ -6,16 +6,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Global configuration file for persistent settings
 GLOBAL_CONFIG_PATH="${SCRIPT_DIR}/.env"
 
-# Resolve default CODEX_HOME from persistent config (.env) if set
+# Resolve configuration from persistent config (.env) if set
 if [ -f "$GLOBAL_CONFIG_PATH" ]; then
     SAVED_HOME=$(grep -E '^CODEX_HOME=' "$GLOBAL_CONFIG_PATH" | cut -d'=' -f2- | tr -d '"'\')
     if [ -n "$SAVED_HOME" ]; then
         CODEX_HOME="$SAVED_HOME"
     fi
+    SAVED_SRC_HOME=$(grep -E '^SRC_CODEX_HOME=' "$GLOBAL_CONFIG_PATH" | cut -d'=' -f2- | tr -d '"'\')
+    if [ -n "$SAVED_SRC_HOME" ]; then
+        SRC_CODEX_HOME="$SAVED_SRC_HOME"
+    fi
+    SAVED_EXEC_PATH=$(grep -E '^CODEX_EXECUTABLE_PATH=' "$GLOBAL_CONFIG_PATH" | cut -d'=' -f2- | tr -d '"'\')
+    if [ -n "$SAVED_EXEC_PATH" ]; then
+        CODEX_EXECUTABLE_PATH="$SAVED_EXEC_PATH"
+    fi
 fi
 
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex-v2}"
-CODEX_PATH="/Applications/Codex-v2.app/Contents/MacOS/Codex"
+SRC_CODEX_HOME="${SRC_CODEX_HOME:-$CODEX_HOME}"
+CODEX_EXECUTABLE_PATH="${CODEX_EXECUTABLE_PATH:-/Applications/Codex-v2.app/Contents/MacOS/Codex}"
 CURRENT_USER=""
 PREVIOUS_USER=""
 COMMAND=""
@@ -45,6 +54,7 @@ Commands:
   start                    Directly start Codex with options (e.g. specify user and workspace).
   switch <user>            Switch session to the target user (if not already active) but do not start Codex.
   switch-and-start <user>  Switch session to the target user (if not already active) and start Codex.
+  transfer-and-launch <id> Copy credentials from SRC_CODEX_HOME to CODEX_HOME and run CODEX_EXECUTABLE_PATH.
 
 Examples:
   1. Switch to user 1 without starting Codex:
@@ -194,7 +204,7 @@ while [[ $# -gt 0 ]]; do
             PREVIOUS_USER="$2"
             shift 2
             ;;
-        save-creds|launch|start|switch|switch-and-start)
+        save-creds|launch|start|switch|switch-and-start|transfer-and-launch)
             if [ -z "$COMMAND" ]; then
                 COMMAND="$1"
             else
@@ -213,10 +223,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Ensure CODEX_HOME exists
+# Ensure directories exist
 mkdir -p "$CODEX_HOME"
-CONFIG_PATH="${CODEX_HOME}/launcher_config.json"
-AUTH_JSON="${CODEX_HOME}/auth.json"
+mkdir -p "$SRC_CODEX_HOME"
+CONFIG_PATH="${SRC_CODEX_HOME}/launcher_config.json"
+AUTH_JSON="${SRC_CODEX_HOME}/auth.json"
 
 switch_session() {
     local target_user_raw="$1"
@@ -228,9 +239,9 @@ switch_session() {
     target_user_name=$(normalize_user "$target_user_raw")
 
     if [ ! -f "$AUTH_JSON" ]; then
-        if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+        if [ -f "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
             echo "No active session found. Loading credentials for ${target_user_name}..."
-            cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
+            cp "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
         else
             echo "Warning: Credentials for ${target_user_name} not found. Starting with clean state."
         fi
@@ -238,8 +249,8 @@ switch_session() {
         local current_acc_id
         current_acc_id=$(python_helper get_account_id "$AUTH_JSON")
         local target_acc_id=""
-        if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
-            target_acc_id=$(python_helper get_account_id "${CODEX_HOME}/auth.json-${target_user_name}.json")
+        if [ -f "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+            target_acc_id=$(python_helper get_account_id "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json")
         fi
 
         if [ -n "$current_acc_id" ] && [ "$current_acc_id" = "$target_acc_id" ]; then
@@ -251,17 +262,17 @@ switch_session() {
                 mapped_user=$(python_helper get_mapped_user "$CONFIG_PATH" "$current_acc_id")
                 if [ -n "$mapped_user" ]; then
                     echo "Saving active session for ${mapped_user} (Account ID: ${current_acc_id})...."
-                    cp "$AUTH_JSON" "${CODEX_HOME}/auth.json-${mapped_user}.json"
+                    cp "$AUTH_JSON" "${SRC_CODEX_HOME}/auth.json-${mapped_user}.json"
                 else
                     echo "Warning: Active session (Account ID: ${current_acc_id}) is not mapped to any user. Skipping auto-backup to avoid overwriting other profiles."
                 fi
             fi
 
-            if [ -f "${CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
-                cp "${CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
+            if [ -f "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json" ]; then
+                cp "${SRC_CODEX_HOME}/auth.json-${target_user_name}.json" "$AUTH_JSON"
                 echo "Loaded credentials for ${target_user_name}."
             else
-                echo "Error: Credentials for ${target_user_name} not found at ${CODEX_HOME}/auth.json-${target_user_name}.json."
+                echo "Error: Credentials for ${target_user_name} not found at ${SRC_CODEX_HOME}/auth.json-${target_user_name}.json."
                 exit 1
             fi
         fi
@@ -270,24 +281,24 @@ switch_session() {
 
 launch_codex() {
     local workspace="$1"
-    echo "Launching Codex from ${CODEX_PATH}..."
-    if [ -x "$CODEX_PATH" ] || [ "$TEST_MODE" = "true" ]; then
+    echo "Launching Codex from ${CODEX_EXECUTABLE_PATH}..."
+    if [ -x "$CODEX_EXECUTABLE_PATH" ] || command -v "$CODEX_EXECUTABLE_PATH" >/dev/null 2>&1 || [ "$TEST_MODE" = "true" ]; then
         export CODEX_HOME
         if [ "$TEST_MODE" = "true" ]; then
             if [ -n "$workspace" ]; then
-                echo "[TEST] Executed: $CODEX_PATH \"$workspace\" with CODEX_HOME=$CODEX_HOME"
+                echo "[TEST] Executed: $CODEX_EXECUTABLE_PATH \"$workspace\" with CODEX_HOME=$CODEX_HOME"
             else
-                echo "[TEST] Executed: $CODEX_PATH with CODEX_HOME=$CODEX_HOME"
+                echo "[TEST] Executed: $CODEX_EXECUTABLE_PATH with CODEX_HOME=$CODEX_HOME"
             fi
             exit 0
         fi
         if [ -n "$workspace" ]; then
-            exec "$CODEX_PATH" "$workspace"
+            exec "$CODEX_EXECUTABLE_PATH" "$workspace"
         else
-            exec "$CODEX_PATH"
+            exec "$CODEX_EXECUTABLE_PATH"
         fi
     else
-        echo "Error: Codex executable not found at ${CODEX_PATH}."
+        echo "Error: Codex executable not found or not in PATH at ${CODEX_EXECUTABLE_PATH}."
         exit 1
     fi
 }
@@ -305,8 +316,8 @@ case "$COMMAND" in
                 python_helper save_mapping "$CONFIG_PATH" "$current_acc_id" "$user_name"
                 echo "Mapped Account ID ${current_acc_id} to ${user_name}."
             fi
-            cp "$AUTH_JSON" "${CODEX_HOME}/auth.json-${user_name}.json"
-            echo "Saved credentials to ${CODEX_HOME}/auth.json-${user_name}.json"
+            cp "$AUTH_JSON" "${SRC_CODEX_HOME}/auth.json-${user_name}.json"
+            echo "Saved credentials to ${SRC_CODEX_HOME}/auth.json-${user_name}.json"
         else
             echo "Error: No active credentials found at ${AUTH_JSON} to save."
             exit 1
@@ -327,16 +338,16 @@ case "$COMMAND" in
                 if [ -n "$current_acc_id" ]; then
                     python_helper save_mapping "$CONFIG_PATH" "$current_acc_id" "$prev_user_name"
                 fi
-                cp "$AUTH_JSON" "${CODEX_HOME}/auth.json-${prev_user_name}.json"
+                cp "$AUTH_JSON" "${SRC_CODEX_HOME}/auth.json-${prev_user_name}.json"
                 echo "Backed up active credentials as ${prev_user_name}."
             fi
         fi
 
-        if [ -f "${CODEX_HOME}/auth.json-${user_name}.json" ]; then
-            cp "${CODEX_HOME}/auth.json-${user_name}.json" "$AUTH_JSON"
+        if [ -f "${SRC_CODEX_HOME}/auth.json-${user_name}.json" ]; then
+            cp "${SRC_CODEX_HOME}/auth.json-${user_name}.json" "$AUTH_JSON"
             echo "Loaded credentials for ${user_name}."
         else
-            echo "Warning: Credentials for ${user_name} not found at ${CODEX_HOME}/auth.json-${user_name}.json."
+            echo "Warning: Credentials for ${user_name} not found at ${SRC_CODEX_HOME}/auth.json-${user_name}.json."
         fi
         launch_codex
         ;;
@@ -346,6 +357,50 @@ case "$COMMAND" in
         if [ -n "$CURRENT_USER" ]; then
             switch_session "$CURRENT_USER"
         fi
+        
+        # Determine workspace path if any
+        ws_path=""
+        if [ -n "$WORKSPACE_INPUT" ]; then
+            ws_path=$(python3 -c "import os; print(os.path.abspath(os.path.expanduser('$WORKSPACE_INPUT')))")
+            echo "Using workspace: $ws_path"
+            mkdir -p "$ws_path"
+        fi
+        launch_codex "$ws_path"
+        ;;
+
+    transfer-and-launch)
+        target_raw=""
+        if [ -n "${COMMAND_ARGS[0]}" ]; then
+            if [[ "${COMMAND_ARGS[0]}" == "-u" || "${COMMAND_ARGS[0]}" == "--user" ]]; then
+                target_raw="${COMMAND_ARGS[1]}"
+            else
+                target_raw="${COMMAND_ARGS[0]}"
+            fi
+        fi
+        if [ -z "$target_raw" ]; then
+            target_raw="$CURRENT_USER"
+        fi
+
+        if [ -z "$target_raw" ]; then
+            echo "Error: Target user is required for transfer-and-launch."
+            exit 1
+        fi
+
+        target_user_name=$(normalize_user "$target_raw")
+        
+        if [ "$target_user_name" = "user0" ]; then
+            src_creds="${SRC_CODEX_HOME}/auth.json"
+        else
+            src_creds="${SRC_CODEX_HOME}/auth.json-${target_user_name}.json"
+        fi
+        
+        if [ ! -f "$src_creds" ]; then
+            echo "Error: Source credentials not found at $src_creds"
+            exit 1
+        fi
+        
+        echo "Copying credentials from ${SRC_CODEX_HOME} to ${CODEX_HOME} for ${target_user_name}..."
+        cp "$src_creds" "${CODEX_HOME}/auth.json"
         
         # Determine workspace path if any
         ws_path=""
